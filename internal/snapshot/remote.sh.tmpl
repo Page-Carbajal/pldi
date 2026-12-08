@@ -37,58 +37,9 @@ if ! command -v php >/dev/null 2>&1; then
   exit 1
 fi
 
-WP_CONFIG="${WP_ROOT}/wp-config.php"
-if [[ ! -f "$WP_CONFIG" ]]; then
-  echo "wp-config.php not found at ${WP_CONFIG}" >&2
-  exit 1
-fi
+{{template "wpconfig_reader" .}}
 
-# Read define('KEY', 'value') / define("KEY", "value") without including wp-config.php.
-pldi_read_db_const() {
-  local key="$1"
-  # Intentional single-quoted PHP program so the shell does not expand it.
-  # shellcheck disable=SC2016
-  php -r '
-    $key = $argv[1];
-    $src = file_get_contents($argv[2]);
-    if ($src === false) {
-      fwrite(STDERR, "failed to read wp-config\n");
-      exit(1);
-    }
-    $pattern = "/define\\s*\\(\\s*[\\x27\\x22]" . preg_quote($key, "/") . "[\\x27\\x22]\\s*,\\s*([\\x27\\x22])((?:\\\\.|(?!\\1).)*)\\1\\s*\\)/s";
-    if (!preg_match($pattern, $src, $m)) {
-      fwrite(STDERR, "define for {$key} not found\n");
-      exit(1);
-    }
-    $val = stripcslashes($m[2]);
-    echo $val;
-  ' "$key" "$WP_CONFIG"
-}
-
-echo "pldi:step parse-config"
-DB_NAME="$(pldi_read_db_const DB_NAME)"
-DB_USER="$(pldi_read_db_const DB_USER)"
-DB_PASSWORD="$(pldi_read_db_const DB_PASSWORD)"
-DB_HOST_RAW="$(pldi_read_db_const DB_HOST)"
-
-DB_HOST="$DB_HOST_RAW"
-DB_PORT="3306"
-if [[ "$DB_HOST_RAW" == *:* ]]; then
-  DB_HOST="${DB_HOST_RAW%%:*}"
-  DB_PORT="${DB_HOST_RAW##*:}"
-fi
-
-DEFAULTS_FILE="${WORKDIR}/my.cnf"
-umask 077
-{
-  printf '[client]\n'
-  printf 'user=%s\n' "$DB_USER"
-  printf 'password=%s\n' "$DB_PASSWORD"
-  printf 'host=%s\n' "$DB_HOST"
-  printf 'port=%s\n' "$DB_PORT"
-} > "$DEFAULTS_FILE"
-chmod 600 "$DEFAULTS_FILE"
-unset DB_PASSWORD
+{{template "db_defaults" .}}
 
 DUMP_BIN=""
 if [[ -x /opt/bitnami/mariadb/bin/mariadb-dump ]]; then

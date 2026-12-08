@@ -1,6 +1,6 @@
 # pldi
 
-CLI to snapshot a live Bitnami WordPress site on EC2 via SSM. `ec2:wp-snapshot` zips `wp-content` and dumps the database, stages both in S3, and downloads `content.zip` + `db.sql` into your project directory. `ec2:db-snapshot` does the database only.
+CLI to snapshot a live Bitnami WordPress site on EC2 via SSM. `ec2:wp-snapshot` zips `wp-content` and dumps the database, stages both in S3, and downloads `content.zip` + `db.sql` into your project directory. `ec2:db-snapshot` does the database only. `ec2:canonical-domain` makes www or the bare domain the main one and 301-redirects the other.
 
 ## Install
 
@@ -27,6 +27,8 @@ pldi ec2:wp-snapshot i-05e6a35c06aaf677b
 pldi ec2:wp-snapshot trinityac
 # database only:
 pldi ec2:db-snapshot gelinashvac
+# make the bare domain the main one (www.<domain> 301s to it):
+pldi ec2:canonical-domain arvada arvadaroofingcompanies.com
 ```
 
 After a successful `ec2:wp-snapshot`, the current directory contains `content.zip` and `db.sql`; `ec2:db-snapshot` writes only `db.sql`. Importing into DDEV (or similar) is left to you.
@@ -84,6 +86,21 @@ Flags: `--bucket`, `--prefix` (S3 folder, default `<slug>`), `--wp-root`, `--out
 
 Progress and the final summary behave like `ec2:wp-snapshot`. Refuses to overwrite an existing `db.sql` unless `--force` is set.
 
+### `pldi ec2:canonical-domain <instance-id|name> <domain>`
+
+Makes `<domain>` the main domain and 301-redirects the other form to it. `www.example.com` redirects `example.com` to `https://www.example.com`; `example.com` redirects `www.example.com` to `https://example.com`. Pass a bare host, not a URL.
+
+Flags: `--docroot` (default `/opt/bitnami/wordpress`, the directory whose `.htaccess` Apache reads), `--wp-root`, `--timeout`, `--dry-run`, `--verbose`/`-v`, `--quiet`/`-q`.
+
+On the instance, in order:
+
+1. **WordPress URLs.** `WP_HOME`/`WP_SITEURL` in `wp-config.php` and the `home`/`siteurl` options in the database must point at the main domain, or the redirect loops. Defines built from `$_SERVER['HTTP_HOST']` are fine. A mismatch stops the run before anything changes. A database value that `wp-config.php` overrides is only a warning.
+2. **AllowOverride.** In `wordpress-vhost.conf` and `wordpress-https-vhost.conf`, `AllowOverride None` inside `<Directory "<docroot>">` becomes `All`. The old file is kept as `<file>.pldi-<ts>.bak`, `apachectl -t` must pass, and Apache is restarted only when a vhost changed.
+3. **`.htaccess`.** A managed `# BEGIN pldi canonical-domain` block goes on the first lines, above Breeze and `# BEGIN WordPress`. Any earlier pldi block or hand-added `# WWW Redirect` block is removed. The old file is kept as `.htaccess.pldi-<ts>.bak`. Re-running with the same domain changes nothing.
+4. **Verify.** `curl` on the instance checks that the other host returns `301` to `https://<main>/` and that the main host does not redirect back. If the check fails, `.htaccess` is restored and the command exits non-zero.
+
+For the public redirect to work, DNS for both names must point at the instance and the TLS certificate must cover both (e.g. via `bncert-tool`).
+
 ## IAM
 
 ### Caller (your laptop / CI user)
@@ -103,6 +120,8 @@ The EC2 instance profile must allow:
 
 - SSM managed-instance core (so the agent is online)
 - `s3:PutObject` on the staging bucket/prefix (remote script uploads with the instance `aws` CLI)
+
+`ec2:canonical-domain` uses only `ec2:DescribeInstances` and the SSM permissions; it does not touch S3.
 
 ## S3 lifecycle
 

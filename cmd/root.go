@@ -75,6 +75,7 @@ func NewRootCmd(app *App) *cobra.Command {
 	root.AddCommand(newEC2InstancesCmd(app))
 	root.AddCommand(newWPSnapshotCmd(app))
 	root.AddCommand(newDBSnapshotCmd(app))
+	root.AddCommand(newCanonicalDomainCmd(app))
 
 	return root
 }

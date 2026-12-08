@@ -17,7 +17,7 @@ lint:
 	golangci-lint run ./...
 
 shellcheck:
-	$(GO) test ./internal/snapshot -run TestShellcheck -count=1
+	$(GO) test ./internal/snapshot ./internal/canonical -run 'Shellcheck' -count=1
 
 tidy:
 	$(GO) mod tidy

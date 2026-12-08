@@ -49,7 +49,7 @@ func Run(ctx context.Context, ec2 awsx.EC2API, ssmAPI awsx.SSMAPI, s3api awsx.S3
 		opts.OutDir = "."
 	}
 
-	logf := newLogf(opts.Progress, opts.Quiet)
+	logf := ssmrun.Logf(opts.Progress, opts.Quiet)
 
 	logf("pldi: resolving %s", opts.IDOrName)
 	inst, err := instances.Resolve(ctx, ec2, opts.IDOrName)
@@ -65,7 +65,7 @@ func Run(ctx context.Context, ec2 awsx.EC2API, ssmAPI awsx.SSMAPI, s3api awsx.S3
 
 	prefix := opts.Prefix
 	if prefix == "" {
-		prefix = config.DefaultPrefix(inst.Name, inst.InstanceID, timestamp(opts.Now))
+		prefix = config.DefaultPrefix(inst.Name, inst.InstanceID, ssmrun.Timestamp(opts.Now))
 	}
 
 	logf("pldi: instance %s (%s); prefix=%s; out=%s; bucket=%s", inst.Name, inst.InstanceID, prefix, opts.OutDir, opts.Bucket)
@@ -109,7 +109,7 @@ func Run(ctx context.Context, ec2 awsx.EC2API, ssmAPI awsx.SSMAPI, s3api awsx.S3
 		Quiet:     opts.Quiet,
 	})
 	if err != nil {
-		reportSSMFailure(opts.Progress, opts.Verbose, res)
+		ssmrun.ReportFailure(opts.Progress, opts.Verbose, res)
 		return err
 	}
 
@@ -144,16 +144,6 @@ func Run(ctx context.Context, ec2 awsx.EC2API, ssmAPI awsx.SSMAPI, s3api awsx.S3
 	return nil
 }
 
-// newLogf returns a progress logger that is silent when quiet is set.
-func newLogf(progress io.Writer, quiet bool) func(string, ...any) {
-	return func(format string, args ...any) {
-		if quiet {
-			return
-		}
-		fmt.Fprintf(progress, format+"\n", args...)
-	}
-}
-
 // refuseExisting fails when any path exists, unless force is set.
 func refuseExisting(paths []string, force bool) error {
 	if force {
@@ -167,19 +157,4 @@ func refuseExisting(paths []string, force bool) error {
 		}
 	}
 	return nil
-}
-
-// timestamp formats now() in UTC as YYYY-MM-DD-HHMMSS.
-func timestamp(now func() time.Time) string {
-	return now().UTC().Format("2006-01-02-150405")
-}
-
-// reportSSMFailure echoes remote stderr (and stdout when verbose) after a failed command.
-func reportSSMFailure(progress io.Writer, verbose bool, res ssmrun.Result) {
-	if res.Stderr != "" {
-		fmt.Fprintln(progress, res.Stderr)
-	}
-	if verbose && res.Stdout != "" {
-		fmt.Fprintln(progress, res.Stdout)
-	}
 }

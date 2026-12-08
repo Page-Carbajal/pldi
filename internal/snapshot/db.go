@@ -49,7 +49,7 @@ func RunDB(ctx context.Context, ec2 awsx.EC2API, ssmAPI awsx.SSMAPI, s3api awsx.
 		opts.OutDir = "."
 	}
 
-	logf := newLogf(opts.Progress, opts.Quiet)
+	logf := ssmrun.Logf(opts.Progress, opts.Quiet)
 
 	logf("pldi: resolving %s", opts.IDOrName)
 	inst, err := instances.Resolve(ctx, ec2, opts.IDOrName)
@@ -66,7 +66,7 @@ func RunDB(ctx context.Context, ec2 awsx.EC2API, ssmAPI awsx.SSMAPI, s3api awsx.
 	if folder == "" {
 		folder = config.InstanceSlug(inst.Name, inst.InstanceID)
 	}
-	dbFile := "db-" + timestamp(opts.Now) + ".sql"
+	dbFile := "db-" + ssmrun.Timestamp(opts.Now) + ".sql"
 	key := folder + "/" + dbFile
 	dbURI := fmt.Sprintf("s3://%s/%s", opts.Bucket, key)
 
@@ -101,7 +101,7 @@ func RunDB(ctx context.Context, ec2 awsx.EC2API, ssmAPI awsx.SSMAPI, s3api awsx.
 		Quiet:     opts.Quiet,
 	})
 	if err != nil {
-		reportSSMFailure(opts.Progress, opts.Verbose, res)
+		ssmrun.ReportFailure(opts.Progress, opts.Verbose, res)
 		return err
 	}
 

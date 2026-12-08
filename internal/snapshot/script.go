@@ -4,7 +4,8 @@ import (
 	"bytes"
 	"embed"
 	"fmt"
-	"text/template"
+
+	"github.com/punchlistdigital/pldi/internal/remotesh"
 )
 
 //go:embed remote.sh.tmpl
@@ -25,7 +26,7 @@ type ScriptParams struct {
 
 const defaultDBFile = "db.sql"
 
-var remoteTmpl = template.Must(template.New("remote.sh.tmpl").ParseFS(remoteFS, "remote.sh.tmpl"))
+var remoteTmpl = remotesh.MustParse(remoteFS, "remote.sh.tmpl")
 
 // RenderRemoteScript returns the bash script for SSM Run Command.
 func RenderRemoteScript(p ScriptParams) (string, error) {

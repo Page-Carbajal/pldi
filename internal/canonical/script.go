@@ -16,6 +16,11 @@ const (
 	DefaultVhostDir  = "/opt/bitnami/apache/conf/vhosts"
 	DefaultApachectl = "/opt/bitnami/apache/bin/apachectl"
 	DefaultCtlScript = "/opt/bitnami/ctlscript.sh"
+	DefaultPidFile   = "/opt/bitnami/apache/var/run/httpd.pid"
+
+	// DefaultRestartWait is how many seconds the script waits for a new
+	// Apache master process after asking gonit to restart it.
+	DefaultRestartWait = 60
 )
 
 //go:embed canonical.sh.tmpl merge.awk
@@ -36,15 +41,20 @@ type ScriptParams struct {
 	VhostDir  string
 	Apachectl string
 	CtlScript string
+	PidFile   string // Apache master pid file, watched across the restart
 	HTTPPort  string
 	HTTPSPort string
+
+	RestartWait int // seconds to wait for the restart; 0 means DefaultRestartWait
 }
 
 type scriptData struct {
 	Main, Other                     string
 	DocRoot, WPRoot, VhostDir       string
 	Apachectl, CtlScript, Timestamp string
+	PidFile                         string
 	HTTPPort, HTTPSPort             string
+	RestartWait                     int
 	BlockB64, MergeAWK              string
 }
 
@@ -64,11 +74,17 @@ func RenderScript(p ScriptParams) (string, error) {
 		VhostDir:  orDefault(p.VhostDir, DefaultVhostDir),
 		Apachectl: orDefault(p.Apachectl, DefaultApachectl),
 		CtlScript: orDefault(p.CtlScript, DefaultCtlScript),
+		PidFile:   orDefault(p.PidFile, DefaultPidFile),
 		Timestamp: p.Timestamp,
 		HTTPPort:  orDefault(p.HTTPPort, "80"),
 		HTTPSPort: orDefault(p.HTTPSPort, "443"),
 		BlockB64:  base64.StdEncoding.EncodeToString([]byte(RenderBlock(p.Canonical))),
 		MergeAWK:  MergeAWK,
+
+		RestartWait: p.RestartWait,
+	}
+	if d.RestartWait <= 0 {
+		d.RestartWait = DefaultRestartWait
 	}
 	if err := checkPaths(d); err != nil {
 		return "", err
@@ -85,7 +101,7 @@ var safePathRe = regexp.MustCompile(`^/[A-Za-z0-9._/-]*$`)
 func checkPaths(d scriptData) error {
 	for name, v := range map[string]string{
 		"docroot": d.DocRoot, "wp_root": d.WPRoot, "vhost dir": d.VhostDir,
-		"apachectl": d.Apachectl, "ctlscript": d.CtlScript,
+		"apachectl": d.Apachectl, "ctlscript": d.CtlScript, "pid file": d.PidFile,
 	} {
 		if !safePathRe.MatchString(v) {
 			return fmt.Errorf("%s %q must be an absolute path of letters, digits, '.', '_', '-' and '/'", name, v)

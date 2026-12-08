@@ -33,7 +33,7 @@ type Report struct {
 	Warnings      []string
 	AllowOverride []string // "<file> ok|fixed|missing"
 	Htaccess      string   // "changed backup=<path>|none", "unchanged", "restored"
-	Restart       string   // "apache" or "skipped"
+	Restart       string   // "apache pid=<n>" or "skipped"
 	Verify        []string // "<host> <code> <location>"
 }
 

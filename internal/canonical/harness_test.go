@@ -13,9 +13,15 @@ import (
 type fakeSite struct {
 	t                         *testing.T
 	root, docroot, wp, vhosts string
-	bin, log                  string
+	bin, log, pidfile         string
 	c                         Canonical
+	restartDelay              string // seconds before fake gonit swaps the pid
+	restartWait               int    // RestartWait passed to the script
 }
+
+// oldPID is the pid file content before a restart. It is never checked for
+// liveness, so any value that is not the script's own pid works.
+const oldPID = "999999"
 
 const fakeVhost = `<VirtualHost 127.0.0.1:80 _default_:80>
   DocumentRoot %[1]s
@@ -48,7 +54,11 @@ func newFakeSite(t *testing.T, domain, allowOverride, urlDefines string) *fakeSi
 		vhosts:  filepath.Join(root, "vhosts"),
 		bin:     filepath.Join(root, "bin"),
 		log:     filepath.Join(root, "calls.log"),
+		pidfile: filepath.Join(root, "httpd.pid"),
 		c:       mustParse(t, domain),
+
+		restartDelay: "0.3",
+		restartWait:  10,
 	}
 	for _, d := range []string{s.docroot, s.wp, s.vhosts, s.bin} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
@@ -66,16 +76,30 @@ $table_prefix = 'wp_';
 		s.write(filepath.Join(s.vhosts, name), fmt.Sprintf(fakeVhost, s.docroot, allowOverride), 0o644)
 	}
 	s.write(filepath.Join(s.bin, "mariadb"), "#!/usr/bin/env bash\nprintf '%b' \"$FAKE_DB_ROWS\"\n", 0o755)
+	s.write(s.pidfile, oldPID+"\n", 0o644)
+	// Fake curl answers like the old Apache (no redirect) between a restart
+	// request and the pid swap, as the real one did on a Bitnami instance.
 	s.write(filepath.Join(s.bin, "curl"), `#!/usr/bin/env bash
 host=""
 while (($#)); do
   if [[ "$1" == --resolve ]]; then host="${2%%:*}"; shift; fi
   shift
 done
+if [[ -e "$FAKE_PIDFILE.pending" ]]; then printf '200 '; exit 0; fi
 if [[ "$host" == "$FAKE_OTHER" ]]; then printf '%s' "$FAKE_OTHER_OUT"; else printf '%s' "$FAKE_MAIN_OUT"; fi
 `, 0o755)
 	s.write(filepath.Join(s.bin, "apachectl"), "#!/usr/bin/env bash\necho \"apachectl $*\" >> \"$FAKE_LOG\"\n", 0o755)
-	s.write(filepath.Join(s.bin, "ctlscript.sh"), "#!/usr/bin/env bash\necho \"ctlscript $*\" >> \"$FAKE_LOG\"\n", 0o755)
+	// Fake ctlscript returns at once, like gonit, and the "new Apache" takes
+	// over later: the pid file gets a live pid (the calling script's) after
+	// FAKE_RESTART_DELAY seconds. A negative delay never restarts.
+	s.write(filepath.Join(s.bin, "ctlscript.sh"), `#!/usr/bin/env bash
+echo "ctlscript $*" >> "$FAKE_LOG"
+: > "$FAKE_PIDFILE.pending"
+if [[ "$FAKE_RESTART_DELAY" != -* ]]; then
+  caller=$PPID
+  ( sleep "$FAKE_RESTART_DELAY"; echo "$caller" > "$FAKE_PIDFILE"; rm -f "$FAKE_PIDFILE.pending" ) >/dev/null 2>&1 &
+fi
+`, 0o755)
 	return s
 }
 
@@ -106,7 +130,10 @@ func (s *fakeSite) run(dbHost, otherOut, mainOut string) (string, string, error)
 		VhostDir:  s.vhosts,
 		Apachectl: filepath.Join(s.bin, "apachectl"),
 		CtlScript: filepath.Join(s.bin, "ctlscript.sh"),
+		PidFile:   s.pidfile,
 		Timestamp: "2026-01-01-000000",
+
+		RestartWait: s.restartWait,
 	})
 	if err != nil {
 		s.t.Fatal(err)
@@ -115,6 +142,8 @@ func (s *fakeSite) run(dbHost, otherOut, mainOut string) (string, string, error)
 	cmd.Env = append(os.Environ(),
 		"PATH="+s.bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"FAKE_LOG="+s.log,
+		"FAKE_PIDFILE="+s.pidfile,
+		"FAKE_RESTART_DELAY="+s.restartDelay,
 		"FAKE_OTHER="+s.c.Other,
 		"FAKE_OTHER_OUT="+otherOut,
 		"FAKE_MAIN_OUT="+mainOut,
@@ -259,6 +288,26 @@ func TestScriptVerifyFailureRestores(t *testing.T) {
 				t.Fatalf(".htaccess not restored:\n%s", s.read(s.htaccess()))
 			}
 		})
+	}
+}
+
+func TestScriptRestartTimeoutRestores(t *testing.T) {
+	s := newFakeSite(t, "example.com", "None", dynamicURLs)
+	s.restartDelay = "-1"
+	s.restartWait = 1
+	s.write(s.htaccess(), wpBlock, 0o644)
+	stdout, stderr, err := s.run("example.com", "301 https://example.com/", "200 ")
+	if err == nil {
+		t.Fatalf("want failure\n%s", stdout)
+	}
+	if !strings.Contains(stderr, "apache did not restart within 1s") || !strings.Contains(stdout, "pldi:htaccess restored") {
+		t.Fatalf("stdout:\n%s\nstderr:\n%s", stdout, stderr)
+	}
+	if strings.Contains(stdout, "pldi:step verify") {
+		t.Fatal("verify should not run against the old Apache")
+	}
+	if s.read(s.htaccess()) != wpBlock {
+		t.Fatalf(".htaccess not restored:\n%s", s.read(s.htaccess()))
 	}
 }
 

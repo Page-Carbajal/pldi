@@ -8,6 +8,8 @@ WP_ROOT={{printf "%q" .WPRoot}}
 VHOST_DIR={{printf "%q" .VhostDir}}
 APACHECTL={{printf "%q" .Apachectl}}
 CTLSCRIPT={{printf "%q" .CtlScript}}
+PIDFILE={{printf "%q" .PidFile}}
+RESTART_WAIT={{.RestartWait}}
 TS={{printf "%q" .Timestamp}}
 BLOCK_B64={{printf "%q" .BlockB64}}
 HTTP_PORT={{printf "%q" .HTTPPort}}
@@ -309,9 +311,39 @@ pldi_restore_htaccess() {
 }
 
 echo "pldi:step restart"
+# pldi_apache_pid prints the master pid from the pid file, or nothing.
+pldi_apache_pid() {
+  local pid=""
+  if [[ -r "$PIDFILE" ]]; then
+    pid="$(tr -dc '0-9' < "$PIDFILE" || true)"
+  fi
+  printf '%s' "$pid"
+}
+
+# pldi_wait_restart OLD_PID waits until a live master with another pid owns the
+# pid file. ctlscript hands the restart to gonit, which returns before the old
+# Apache has stopped, so probing right away would still reach the old config.
+pldi_wait_restart() {
+  local old="$1" pid i
+  for ((i = 0; i < RESTART_WAIT * 4; i++)); do
+    pid="$(pldi_apache_pid)"
+    if [[ -n "$pid" && "$pid" != "$old" ]] && kill -0 "$pid" 2>/dev/null; then
+      return 0
+    fi
+    sleep 0.25
+  done
+  return 1
+}
+
 if ((${#VHOSTS_FIXED[@]})); then
+  old_pid="$(pldi_apache_pid)"
   "$CTLSCRIPT" restart apache
-  echo "pldi:restart apache"
+  if ! pldi_wait_restart "$old_pid"; then
+    pldi_restore_htaccess
+    echo "apache did not restart within ${RESTART_WAIT}s (pid file ${PIDFILE}); .htaccess was restored, the AllowOverride change stays for the next restart" >&2
+    exit 1
+  fi
+  echo "pldi:restart apache pid=$(pldi_apache_pid)"
 else
   echo "pldi:restart skipped"
 fi

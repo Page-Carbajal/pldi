@@ -95,7 +95,7 @@ Flags: `--docroot` (default `/opt/bitnami/wordpress`, the directory whose `.htac
 On the instance, in order:
 
 1. **WordPress URLs.** `WP_HOME`/`WP_SITEURL` in `wp-config.php` and the `home`/`siteurl` options in the database must point at the main domain, or the redirect loops. Defines built from `$_SERVER['HTTP_HOST']` are fine. A mismatch stops the run before anything changes. A database value that `wp-config.php` overrides is only a warning.
-2. **AllowOverride.** In `wordpress-vhost.conf` and `wordpress-https-vhost.conf`, `AllowOverride None` inside `<Directory "<docroot>">` becomes `All`. The old file is kept as `<file>.pldi-<ts>.bak`, `apachectl -t` must pass, and Apache is restarted only when a vhost changed.
+2. **AllowOverride.** In `wordpress-vhost.conf` and `wordpress-https-vhost.conf`, `AllowOverride None` inside `<Directory "<docroot>">` becomes `All`. The old file is kept as `<file>.pldi-<ts>.bak`, `apachectl -t` must pass, and Apache is restarted only when a vhost changed. `ctlscript.sh` returns before gonit has restarted Apache, so the command waits up to 60s for a new master pid in `httpd.pid` before verifying. If none appears, `.htaccess` is restored and the AllowOverride change waits for the next restart.
 3. **`.htaccess`.** A managed `# BEGIN pldi canonical-domain` block goes on the first lines, above Breeze and `# BEGIN WordPress`. Any earlier pldi block or hand-added `# WWW Redirect` block is removed. The old file is kept as `.htaccess.pldi-<ts>.bak`. Re-running with the same domain changes nothing.
 4. **Verify.** `curl` on the instance checks that the other host returns `301` to `https://<main>/` and that the main host does not redirect back. If the check fails, `.htaccess` is restored and the command exits non-zero.
 
